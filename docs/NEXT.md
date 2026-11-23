@@ -1,9 +1,10 @@
 # Next
 
-**Plan:** docs/plans/2026-11-23-1311-feat-daily-55day-withdrawn-reports-plan.html (daily 55-day and withdrawn listing reports)
+**Plan:** docs/plans/2026-11-23-1311-feat-daily-55day-withdrawn-reports-plan.html — DONE (PR #83 merged 23/11/2026; first send ran by hand).
 
-**Next unit:** U1. Close reason — migration 016 adds `close_reason` to property_listings; sweepSource sets 'sweep', the 21-day backstop sets 'stale'.
+**Watch:** the first scheduled run (01:47 UTC). The withdrawn report fills once sweeps tag withdrawals with close_reason='sweep'.
 
-**First steps:** write failing tests in the feed-write and reconcile suites for the new field, then the migration.
-
-**Open for Stuart:** confirm the report recipient is the Resend account owner address (no verified domain yet), or verify grantsea.com.au in Resend.
+**Open for Stuart:**
+- Confirm the email (2 PDFs + 2 HTML) arrived at stuart@grantsea.com.au.
+- Data gap: no active listing has a portal listed_date, so days on market are first-seen estimates. A listed-date backfill is the next improvement.
+- Homely has been blocked since early November; REA_PAGES=4 is too low for big suburbs.
