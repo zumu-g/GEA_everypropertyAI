@@ -141,7 +141,8 @@ export async function getRentalEstimate(
   }
 
   if (comps.size < MIN_COMPS) {
-    const suburbRentals = await getRentalsForSuburb(subject.suburb, state, 300);
+    // A failed suburb read degrades to fewer comps rather than failing the estimate.
+    const suburbRentals = await getRentalsForSuburb(subject.suburb, state, 300).catch(() => []);
     for (const r of suburbRentals) {
       if (!rentSane(r.weekly_rent)) continue;
       if (!withinMonths(r.created_at ?? r.last_seen_at, MAX_WINDOW_MONTHS, now)) continue;
