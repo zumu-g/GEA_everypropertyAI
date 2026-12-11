@@ -102,6 +102,7 @@ export const config = {
     '/api/price-changes',
     '/api/on-market-listings',
     '/api/rental-listings',
+    '/api/listing-status',
     '/api/vendor-report',
     '/api/street-details',
     '/api/enrich',
