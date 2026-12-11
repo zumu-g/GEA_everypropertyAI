@@ -7,6 +7,7 @@ import {
 } from '@/lib/db/queries';
 import { getRentalsForSuburbAll } from '@/lib/db/listings-inactive';
 import { getPriceHistoryFor, priceHistoryKey, type PriceHistoryEntry } from '@/lib/db/price-history';
+import { GEO_SCAN_CAP, MAX_RADIUS_KM, SUBURB_SCAN_CAP, pageOf, parsePaging } from '@/lib/listings/page';
 import { daysOnMarket, type DaysOnMarketBasis, type LifecycleColumns } from '@/lib/listings/days-on-market';
 
 const CORS_HEADERS = {
@@ -63,8 +64,12 @@ type RentalRow = PropertyRentalRecord & LifecycleColumns & { lifecycle_status?: 
  *   suburb  — suburb mode
  *   state   — optional (defaults to "VIC")
  *   lat,lng — radius mode: centre point
- *   radius  — radius mode: km (default 2)
- *   limit   — optional, max rows (default 200, capped at 1000)
+ *   radius  — radius mode: kilometres (default 2, max 50; larger values → 400)
+ *   limit   — optional, rows per page (default 200, max 1000)
+ *   offset  — optional, rows to skip (pass the previous response's nextOffset)
+ *
+ * Response carries the same paging envelope as /api/on-market-listings:
+ * { total, returned, limit, offset, nextOffset, truncated, complete, count, results }.
  *   includeInactive — optional ('true' | '1'): also return closed/leased rows (active=false)
  */
 export async function GET(request: NextRequest) {
@@ -84,7 +89,7 @@ export async function GET(request: NextRequest) {
   const sinceDays = posNum(searchParams.get('sinceDays'));
   const minRent = posNum(searchParams.get('minRent'));
   const maxRent = posNum(searchParams.get('maxRent'));
-  const limit = Math.min(searchParams.get('limit') ? Number(searchParams.get('limit')) : 200, 1000);
+  const paging = parsePaging(searchParams);
   const includeInactive = ['true', '1'].includes(searchParams.get('includeInactive') ?? '');
 
   // Predicates for geo mode (suburb mode pushes these into the DB query).
@@ -109,21 +114,34 @@ export async function GET(request: NextRequest) {
     );
   }
 
+  if (hasGeo && !(Number.isFinite(radius) && radius > 0 && radius <= MAX_RADIUS_KM)) {
+    return NextResponse.json(
+      { error: `radius is in km and must be greater than 0 and at most ${MAX_RADIUS_KM} km` },
+      { status: 400, headers: CORS_HEADERS }
+    );
+  }
+
   try {
     let rows: PropertyRentalRecord[];
+    let complete: boolean;
     if (hasGeo) {
-      const box = await getRowsNearby<PropertyRentalRecord>('property_rentals', lat!, lng!, radius);
+      const box = await getRowsNearby<PropertyRentalRecord>('property_rentals', lat!, lng!, radius, GEO_SCAN_CAP);
+      complete = box.length < GEO_SCAN_CAP;
       rows = box
         .filter((r) => includeInactive || r.active !== false)
         .filter(matchesFilters)
         .filter((r) => typeof r.latitude === 'number' && typeof r.longitude === 'number'
-          && haversineKm(lat!, lng!, r.latitude, r.longitude) <= radius)
-        .slice(0, limit);
+          && haversineKm(lat!, lng!, r.latitude, r.longitude) <= radius);
     } else if (includeInactive) {
-      rows = (await getRentalsForSuburbAll(suburb, state, limit)).filter(matchesFilters);
+      rows = await getRentalsForSuburbAll(suburb, state, SUBURB_SCAN_CAP);
+      complete = rows.length < SUBURB_SCAN_CAP;
+      rows = rows.filter(matchesFilters);
     } else {
-      rows = await getRentalsForSuburb(suburb, state, limit, { sinceDays, minRent, maxRent });
+      rows = await getRentalsForSuburb(suburb, state, SUBURB_SCAN_CAP, { sinceDays, minRent, maxRent });
+      complete = rows.length < SUBURB_SCAN_CAP;
     }
+    const { items, meta } = pageOf(rows, paging, complete);
+    rows = items;
 
     const history = await getPriceHistoryFor('rentals', rows);
     const now = new Date();
@@ -155,7 +173,7 @@ export async function GET(request: NextRequest) {
     }));
 
     return NextResponse.json(
-      { suburb: suburb || null, state, count: results.length, results },
+      { suburb: suburb || null, state, count: results.length, ...meta, results },
       { status: 200, headers: CORS_HEADERS }
     );
   } catch (err) {

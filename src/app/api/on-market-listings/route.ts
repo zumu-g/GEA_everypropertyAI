@@ -7,6 +7,7 @@ import {
 } from '@/lib/db/queries';
 import { getListingsForSuburbAll } from '@/lib/db/listings-inactive';
 import { getPriceHistoryFor, priceHistoryKey, type PriceHistoryEntry } from '@/lib/db/price-history';
+import { GEO_SCAN_CAP, MAX_RADIUS_KM, SUBURB_SCAN_CAP, pageOf, parsePaging } from '@/lib/listings/page';
 import { daysOnMarket, type DaysOnMarketBasis, type LifecycleColumns } from '@/lib/listings/days-on-market';
 
 const CORS_HEADERS = {
@@ -93,10 +94,16 @@ type ListingRow = PropertyListingRecord & LifecycleColumns & {
  *   suburb  — suburb mode
  *   state   — optional (defaults to "VIC")
  *   lat,lng — radius mode: centre point
- *   radius  — radius mode: km (default 2)
+ *   radius  — radius mode: kilometres (default 2, max 50; larger values → 400)
  *   sinceDays — optional: only listings first seen within the last N days ("just listed")
  *   includeInactive — optional ('true' | '1'): also return closed rows (active=false)
- *   limit   — optional, max rows (default 200, capped at 1000)
+ *   limit   — optional, rows per page (default 200, max 1000)
+ *   offset  — optional, rows to skip (pass the previous response's nextOffset)
+ *
+ * Response: { total, returned, limit, offset, nextOffset, truncated, complete,
+ * count (= returned), results }. truncated:true means more matches exist than
+ * this page holds, so "address not in results" does NOT mean "not on market".
+ * For a single address use GET /api/listing-status.
  */
 export async function GET(request: NextRequest) {
   const { searchParams } = request.nextUrl;
@@ -108,7 +115,7 @@ export async function GET(request: NextRequest) {
   // Ignore non-finite / negative sinceDays rather than silently distorting the window.
   const sinceDaysRaw = searchParams.get('sinceDays') !== null ? Number(searchParams.get('sinceDays')) : undefined;
   const sinceDays = sinceDaysRaw !== undefined && Number.isFinite(sinceDaysRaw) && sinceDaysRaw >= 0 ? sinceDaysRaw : undefined;
-  const limit = Math.min(searchParams.get('limit') ? Number(searchParams.get('limit')) : 200, 1000);
+  const paging = parsePaging(searchParams);
   const includeInactive = ['true', '1'].includes(searchParams.get('includeInactive') ?? '');
 
   // "Just listed" window: keep only rows listed within sinceDays. Prefer the real
@@ -133,10 +140,19 @@ export async function GET(request: NextRequest) {
     );
   }
 
+  if (hasGeo && !(Number.isFinite(radius) && radius > 0 && radius <= MAX_RADIUS_KM)) {
+    return NextResponse.json(
+      { error: `radius is in km and must be greater than 0 and at most ${MAX_RADIUS_KM} km` },
+      { status: 400, headers: CORS_HEADERS }
+    );
+  }
+
   try {
     let rows: PropertyListingRecord[];
+    let complete: boolean;
     if (hasGeo) {
-      const box = await getRowsNearby<PropertyListingRecord>('property_listings', lat!, lng!, radius);
+      const box = await getRowsNearby<PropertyListingRecord>('property_listings', lat!, lng!, radius, GEO_SCAN_CAP);
+      complete = box.length < GEO_SCAN_CAP;
       rows = box
         .filter((r) => includeInactive || r.active !== false)
         .filter(notSold)
@@ -149,19 +165,24 @@ export async function GET(request: NextRequest) {
           haversineKm(lat!, lng!, a.latitude as number, a.longitude as number) -
           haversineKm(lat!, lng!, b.latitude as number, b.longitude as number));
     } else if (includeInactive) {
-      rows = (await getListingsForSuburbAll(suburb, state, limit)).filter(withinWindow);
+      rows = await getListingsForSuburbAll(suburb, state, SUBURB_SCAN_CAP);
+      complete = rows.length < SUBURB_SCAN_CAP;
+      rows = rows.filter(withinWindow);
     } else {
       // Suburb mode pushes the sinceDays window into the DB query (before the limit).
-      rows = (await getListingsForSuburb(suburb, state, limit, { sinceDays })).filter(notSold);
+      rows = await getListingsForSuburb(suburb, state, SUBURB_SCAN_CAP, { sinceDays });
+      complete = rows.length < SUBURB_SCAN_CAP;
+      rows = rows.filter(notSold);
     }
 
-    const page = dedupeByAddress(rows)
+    const matches = dedupeByAddress(rows)
       // Lighter touch than sold-sales: only drop garbage price outliers; keep
       // price-less listings ("Contact Agent") since those are legitimate.
-      .filter((r) => !(typeof r.price_low === 'number' && r.price_low > MAX_PLAUSIBLE_PRICE))
-      // Limit last — after distance sort, dedupe and price sanity — so the N
-      // closest distinct listings are returned, not the first N DB rows.
-      .slice(0, limit) as ListingRow[];
+      .filter((r) => !(typeof r.price_low === 'number' && r.price_low > MAX_PLAUSIBLE_PRICE));
+    // Page last — after distance sort, dedupe and price sanity — so total counts
+    // distinct listings and each page holds the next N closest/newest.
+    const { items, meta } = pageOf(matches, paging, complete);
+    const page = items as ListingRow[];
     const history = await getPriceHistoryFor('listings', page);
     const now = new Date();
 
@@ -197,7 +218,7 @@ export async function GET(request: NextRequest) {
     }));
 
     return NextResponse.json(
-      { suburb: suburb || null, state, count: results.length, results },
+      { suburb: suburb || null, state, count: results.length, ...meta, results },
       { status: 200, headers: CORS_HEADERS }
     );
   } catch (err) {

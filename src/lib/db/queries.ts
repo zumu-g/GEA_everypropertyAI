@@ -9,6 +9,7 @@ import type { CrawlJob } from '@/types/crawl';
 import { getSupabaseServerClient, isSupabaseConfigured } from './supabase';
 import { normaliseSuburbAlias } from '@/lib/utils/address';
 import { splitRentalCampaigns } from '@/lib/jobs/feed-seed';
+import { rangeUpTo } from './range-up-to';
 
 // ─── Types for DB records ───────────────────────────────────────────────────
 
@@ -35,7 +36,6 @@ export interface CrawlJobRecord {
 //   // In each query function, check: if (!isSupabaseConfigured()) { return cache.get(slug) ?? null; }
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
-
 function supabase() {
   return getSupabaseServerClient();
 }
@@ -1422,11 +1422,10 @@ export async function getListingsForSuburb(
     const sinceIso = new Date(Date.now() - filters.sinceDays * 86_400_000).toISOString();
     q = q.or(listedSinceOrClause(sinceIso));
   }
-  const { data, error } = await q
-    .order('created_at', { ascending: false })
-    .limit(limit);
-  if (error) { console.error('[getListingsForSuburb]', error.message); return []; }
-  return data ?? [];
+  // Pages past the 1000-row server cap; throws on DB error so callers never
+  // mistake a failed read for an empty suburb.
+  const ordered = q.order('created_at', { ascending: false }).order('id');
+  return rangeUpTo((from, to) => ordered.range(from, to), limit);
 }
 
 // A row is "listed within N days" when COALESCE(listed_date, created_at) >= since
@@ -1462,11 +1461,10 @@ export async function getRentalsForSuburb(
     const sinceIso = new Date(Date.now() - filters.sinceDays * 86_400_000).toISOString();
     q = q.or(listedSinceOrClause(sinceIso));
   }
-  const { data, error } = await q
-    .order('created_at', { ascending: false })
-    .limit(limit);
-  if (error) { console.error('[getRentalsForSuburb]', error.message); return []; }
-  return data ?? [];
+  // Pages past the 1000-row server cap; throws on DB error so callers never
+  // mistake a failed read for an empty suburb.
+  const ordered = q.order('created_at', { ascending: false }).order('id');
+  return rangeUpTo((from, to) => ordered.range(from, to), limit);
 }
 
 /**

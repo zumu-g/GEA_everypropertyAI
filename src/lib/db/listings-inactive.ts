@@ -1,4 +1,5 @@
 import { getSupabaseServerClient, isSupabaseConfigured } from './supabase';
+import { rangeUpTo } from './range-up-to';
 import { normaliseSuburbAlias } from '@/lib/utils/address';
 import type { PropertyListingRecord, PropertyRentalRecord } from './queries';
 
@@ -9,15 +10,14 @@ import type { PropertyListingRecord, PropertyRentalRecord } from './queries';
  */
 async function suburbAll<T>(table: string, suburb: string, state: string, limit: number): Promise<T[]> {
   if (!isSupabaseConfigured()) return [];
-  const { data, error } = await getSupabaseServerClient()
+  return rangeUpTo<T>((from, to) => getSupabaseServerClient()
     .from(table)
     .select('*')
     .ilike('suburb', normaliseSuburbAlias(suburb))
     .eq('state', state.toUpperCase())
     .order('last_seen_at', { ascending: false })
-    .limit(limit);
-  if (error) { console.error(`[${table} all]`, error.message); return []; }
-  return (data ?? []) as T[];
+    .order('id')
+    .range(from, to), limit);
 }
 
 export const getListingsForSuburbAll = (suburb: string, state: string, limit = 200) =>

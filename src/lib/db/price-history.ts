@@ -10,6 +10,27 @@ export interface PriceHistoryEntry {
 
 export const priceHistoryKey = (r: { raw_address: string; source: string }) => `${r.raw_address}|${r.source}`;
 
+type HistoryRow = { raw_address: string; source: string; observed_at: string; display_price: string | null; price_low: number | null; price_high: number | null };
+
+async function fetchHistoryChunk(table: 'listings' | 'rentals', addresses: string[], sources: string[]): Promise<HistoryRow[] | null> {
+  // ponytail: address IN + source IN over-fetches across sources; exact pair filter if it ever matters.
+  const PAGE = 1000;
+  const data: HistoryRow[] = [];
+  for (let from = 0; ; from += PAGE) {
+    const { data: page, error } = await getSupabaseServerClient()
+      .from('listing_price_history')
+      .select('raw_address, source, observed_at, display_price, price_low, price_high')
+      .eq('table_name', table)
+      .in('raw_address', addresses)
+      .in('source', sources)
+      .order('observed_at', { ascending: true })
+      .range(from, from + PAGE - 1);
+    if (error) { console.error('[getPriceHistoryFor]', error.message); return null; }
+    data.push(...(page ?? []));
+    if (!page || page.length < PAGE) return data;
+  }
+}
+
 /**
  * One batched read of listing_price_history for a page of listing rows, keyed
  * `${raw_address}|${source}` → observations oldest first (R12). Missing table
@@ -23,22 +44,14 @@ export async function getPriceHistoryFor(
   if (!isSupabaseConfigured() || rows.length === 0) return out;
   const addresses = [...new Set(rows.map((r) => r.raw_address))];
   const sources = [...new Set(rows.map((r) => r.source))];
-  // ponytail: address IN + source IN over-fetches across sources; exact pair filter if it ever matters.
-  const PAGE = 1000;
-  const data: { raw_address: string; source: string; observed_at: string; display_price: string | null; price_low: number | null; price_high: number | null }[] = [];
-  for (let from = 0; ; from += PAGE) {
-    const { data: page, error } = await getSupabaseServerClient()
-      .from('listing_price_history')
-      .select('raw_address, source, observed_at, display_price, price_low, price_high')
-      .eq('table_name', table)
-      .in('raw_address', addresses)
-      .in('source', sources)
-      .order('observed_at', { ascending: true })
-      .range(from, from + PAGE - 1);
-    if (error) { console.error('[getPriceHistoryFor]', error.message); return out; }
-    data.push(...(page ?? []));
-    if (!page || page.length < PAGE) break;
-  }
+  // One IN() over hundreds of addresses builds a URL PostgREST cannot serve (fetch
+  // failed after ~10s for 440 Clyde rows), so query bounded chunks in parallel.
+  const CHUNK = 100;
+  const chunks: string[][] = [];
+  for (let i = 0; i < addresses.length; i += CHUNK) chunks.push(addresses.slice(i, i + CHUNK));
+  const results = await Promise.all(chunks.map((c) => fetchHistoryChunk(table, c, sources)));
+  if (results.some((r) => r === null)) return out;
+  const data = results.flat() as HistoryRow[];
   for (const h of data) {
     const key = priceHistoryKey(h);
     if (!out.has(key)) out.set(key, []);
