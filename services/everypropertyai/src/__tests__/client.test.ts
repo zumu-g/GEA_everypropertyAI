@@ -65,7 +65,7 @@ describe('PropertyIQClient auth-failure hardening', () => {
   });
 
   it('a 200 response returns parsed JSON (the 401 branch does not intercept healthy calls)', async () => {
-    stubFetch(200, JSON.stringify({ suggestions: [{ fullAddress: '1 Test St' }] }));
+    stubFetch(200, JSON.stringify({ suggestions: [{ fullAddress: '1 Test St', state: 'VIC' }] }));
     const client = new PropertyIQClient({ baseUrl: 'http://x', token: 'epai_good' });
     const out = await client.suggestAddresses('Test');
     expect(out.suggestions).toHaveLength(1);
