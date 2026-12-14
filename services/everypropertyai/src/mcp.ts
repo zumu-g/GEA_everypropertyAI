@@ -34,8 +34,15 @@ server.tool(
 );
 
 server.tool(
+  "listing_status",
+  "FAST (<1s), database only. Use FIRST for 'has X sold (recently)?', 'when did X last sell?' or 'is X on the market / listed with another agency?'. Returns sales (newest first), last_sale, on_market, agency, agent and price for one exact Victorian address. check:'inconclusive' means retry, not 'no'. Only use fetch_property when you need the full profile (beds, land, estimate).",
+  { address: z.string().describe("full address incl. suburb, VIC and postcode, e.g. '295 Tynong North Rd, Tynong North VIC 3813'") },
+  ({ address }) => safe(() => client.listingStatus(address)),
+);
+
+server.tool(
   "fetch_property",
-  "Full merged PropertyIQ profile for an address (beds/baths/land, price estimate, sale & rental history, confidence). May trigger a live crawl if uncached (slow).",
+  "Full merged PropertyIQ profile for an address (beds/baths/land, price estimate, sale & rental history, confidence). May trigger a live crawl if uncached (slow: up to ~2 min). For sold/listed questions use listing_status instead.",
   { address: z.string().describe("free-text address or display address") },
   ({ address }) => safe(() => client.fetchProperty(address)),
 );

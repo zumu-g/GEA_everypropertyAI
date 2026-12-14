@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { NextRequest } from 'next/server';
 
-vi.mock('@/lib/db/listing-status', () => ({ findActiveBySlug: vi.fn() }));
+vi.mock('@/lib/db/listing-status', () => ({ findActiveBySlug: vi.fn(), findSalesBySlug: vi.fn(async () => []) }));
 
 async function call(address: string | null) {
   const { GET } = await import('../listing-status/route');
@@ -15,6 +15,7 @@ const sale = { raw_address: '18 Kosciuszko Circuit, Clyde VIC 3978', agency_name
 beforeEach(async () => {
   const db = await import('@/lib/db/listing-status');
   vi.mocked(db.findActiveBySlug).mockReset();
+  vi.mocked(db.findSalesBySlug).mockReset().mockResolvedValue([]);
 });
 
 describe('GET /api/listing-status', () => {
@@ -53,5 +54,32 @@ describe('GET /api/listing-status', () => {
     expect((await call(null)).res.status).toBe(400);
     expect((await call('Kosciuszko Cct')).res.status).toBe(400);
     expect((await call('18 George St, Sydney NSW 2000')).res.status).toBe(400);
+  });
+
+  it('returns the sale history newest first, one entry per sale date, with last_sale', async () => {
+    const db = await import('@/lib/db/listing-status');
+    vi.mocked(db.findActiveBySlug).mockResolvedValue([]);
+    vi.mocked(db.findSalesBySlug).mockResolvedValue([
+      { sale_date: '2019-12-20', sale_price: null, agency_name: null, source: 'profile-crawl' },
+      { sale_date: '2022-04-12', sale_price: null, agency_name: null, source: 'domain-apify' },
+      { sale_date: '2022-04-12', sale_price: 950000, agency_name: 'Agency X', source: 'domain-web-unlocker' },
+    ] as never);
+    const { body } = await call('295 Tynong North Rd, Tynong North VIC 3813');
+    expect(vi.mocked(db.findSalesBySlug)).toHaveBeenCalledWith('295-tynong-north-road-tynong-north-vic-3813');
+    expect(body.sales).toEqual([
+      { date: '2022-04-12', price: 950000, agency: 'Agency X' },
+      { date: '2019-12-20', price: null, agency: null },
+    ]);
+    expect(body.last_sale).toEqual(body.sales[0]);
+    expect(body).toMatchObject({ check: 'complete', on_market: false });
+  });
+
+  it('a failed sales lookup is inconclusive too', async () => {
+    const db = await import('@/lib/db/listing-status');
+    vi.mocked(db.findActiveBySlug).mockResolvedValue([]);
+    vi.mocked(db.findSalesBySlug).mockRejectedValue(new Error('timeout'));
+    const { res, body } = await call('295 Tynong North Rd, Tynong North VIC 3813');
+    expect(res.status).toBe(503);
+    expect(body).toMatchObject({ check: 'inconclusive', sales: null, last_sale: null });
   });
 });

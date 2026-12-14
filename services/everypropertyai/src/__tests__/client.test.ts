@@ -196,3 +196,16 @@ describe('price_changes + suburb_stats client methods', () => {
     expect(q.searchParams.get('asOf')).toBe('2026-08-15');
   });
 });
+
+describe('listingStatus', () => {
+  it('GETs /api/listing-status with the free-text address (no address resolution round-trip)', async () => {
+    const calls = stubFetch(200, JSON.stringify({ check: 'complete', on_market: false, last_sale: { date: '2022-04-12', price: null, agency: null } }));
+    const client = new PropertyIQClient({ baseUrl: 'http://x', token: 't' });
+    const out = await client.listingStatus('295 Tynong North Rd, Tynong North VIC 3813');
+    expect(calls).toHaveLength(1);
+    const url = new URL(calls[0].url);
+    expect(url.pathname).toBe('/api/listing-status');
+    expect(url.searchParams.get('address')).toBe('295 Tynong North Rd, Tynong North VIC 3813');
+    expect(out.last_sale?.date).toBe('2022-04-12');
+  });
+});

@@ -244,6 +244,15 @@ export class PropertyIQClient {
     return this.request("/api/enrich", { query: params });
   }
 
+  /**
+   * Fast (<1s) single-address check: recorded sales (newest first) and whether it
+   * is on the market now. DB-only, never crawls. check:'inconclusive' (HTTP 503)
+   * means a lookup failed — retry, never read it as "not sold / not listed".
+   */
+  listingStatus(address: string): Promise<ListingStatus> {
+    return this.request("/api/listing-status", { query: { address } });
+  }
+
   streetDetails(
     query: string,
   ): Promise<{ rows: StreetRow[]; streetLabel: string; locationLabel: string }> {
@@ -406,4 +415,21 @@ export class PropertyIQClient {
       confidence: profile.overallConfidence,
     };
   }
+}
+
+export interface ListingStatus {
+  address: string;
+  slug: string;
+  check: "complete" | "inconclusive";
+  on_market: boolean | null;
+  listing_type: "sale" | "rental" | null;
+  agency: string | null;
+  agent_name: string | null;
+  price_text: string | null;
+  listing_url: string | null;
+  first_seen: string | null;
+  last_seen: string | null;
+  lifecycle_status: string | null;
+  sales: { date: string; price: number | null; agency: string | null }[] | null;
+  last_sale: { date: string; price: number | null; agency: string | null } | null;
 }

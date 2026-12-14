@@ -27,3 +27,21 @@ export async function findActiveBySlug(table: 'property_listings' | 'property_re
   if (error) throw new Error(`${table}: ${error.message}`);
   return (data ?? []) as ActiveFeedRow[];
 }
+
+export interface SaleRow {
+  sale_date: string | null;
+  sale_price: number | null;
+  agency_name: string | null;
+  source: string;
+}
+
+/** Recorded sales for one exact address slug (indexed), across every feed. Throws on error/timeout. */
+export async function findSalesBySlug(slug: string): Promise<SaleRow[]> {
+  const { data, error } = await getSupabaseServerClient()
+    .from('property_sales')
+    .select('sale_date, sale_price, agency_name, source')
+    .eq('address_slug', slug)
+    .abortSignal(AbortSignal.timeout(LOOKUP_TIMEOUT_MS));
+  if (error) throw new Error(`property_sales: ${error.message}`);
+  return (data ?? []) as SaleRow[];
+}
