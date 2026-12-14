@@ -78,6 +78,9 @@ function asNumber(v: unknown): number | undefined {
  * server and the CLI. Wraps the existing routes — no business logic is
  * duplicated; the app keeps owning scraping/merge/cache.
  */
+/** GEA works in Victoria only, so every address lookup is limited to this state (Stuart, 5 Nov 2026). */
+export const GEA_STATE = "VIC";
+
 export class PropertyIQClient {
   private readonly baseUrl: string;
   private readonly token?: string;
@@ -153,8 +156,10 @@ export class PropertyIQClient {
    * Address suggestions via /api/address-suggest (REA) — the same source the app's
    * UI uses, with clean suburb/state/postcode (unlike the Mapbox /api/search parse).
    */
-  suggestAddresses(query: string, state?: string): Promise<{ suggestions: ReaSuggestion[] }> {
-    return this.request("/api/address-suggest", { query: { q: query, state } });
+  async suggestAddresses(query: string, state: string = GEA_STATE): Promise<{ suggestions: ReaSuggestion[] }> {
+    const res = await this.request<{ suggestions: ReaSuggestion[] }>("/api/address-suggest", { query: { q: query, state } });
+    // The API only sorts the requested state first, so drop the rest here.
+    return { ...res, suggestions: (res.suggestions ?? []).filter((s) => s.state?.toUpperCase() === state) };
   }
 
   /** Resolve a free-text address to a clean StructuredAddress, matching the UI. */

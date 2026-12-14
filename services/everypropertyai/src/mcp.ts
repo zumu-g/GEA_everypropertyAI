@@ -4,6 +4,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { pathToFileURL } from "node:url";
 import { z } from "zod";
 import { PropertyIQClient } from "./client.js";
+import { compactStreet } from "./street.js";
 
 const client = new PropertyIQClient();
 
@@ -13,7 +14,8 @@ const server = new McpServer({ name: "everypropertyai", version: "0.1.0" });
 
 /** Wrap a client call so every tool returns JSON text content and never throws to the transport. */
 function json(result: unknown) {
-  return { content: [{ type: "text" as const, text: JSON.stringify(result, null, 2) }] };
+  // Compact: callers are LLMs, and indentation alone can double a result's token cost.
+  return { content: [{ type: "text" as const, text: JSON.stringify(result) }] };
 }
 async function safe(fn: () => Promise<unknown>) {
   try {
@@ -28,7 +30,7 @@ async function safe(fn: () => Promise<unknown>) {
 
 server.tool(
   "search_address",
-  "Resolve a free-text Australian address to structured address suggestions.",
+  "Resolve a free-text Victorian address to structured address suggestions. Interstate addresses are not returned.",
   { query: z.string().describe("e.g. '9 Gloucester Ave, Berwick VIC 3806'") },
   ({ query }) => safe(() => client.suggestAddresses(query)),
 );
@@ -123,9 +125,9 @@ server.tool(
 
 server.tool(
   "street_details",
-  "All known addresses on a street with last sale/listing data.",
-  { query: z.string().describe("e.g. 'Gloucester Ave, Berwick VIC'") },
-  ({ query }) => safe(() => client.streetDetails(query)),
+  "Victorian addresses on a street with last sale/listing data. Include the suburb: a bare street name matches streets across Victoria. Returns at most 50 rows, addresses with sale or listing history first.",
+  { query: z.string().describe("street, suburb and state, e.g. 'Gloucester Ave, Berwick VIC'") },
+  ({ query }) => safe(async () => compactStreet(await client.streetDetails(query))),
 );
 
 server.tool(
